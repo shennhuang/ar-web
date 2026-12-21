@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AR 模型展示</title>
-<meta name="claude:search" content="一個 AR 模型展示網頁，可從電腦、iPad、Google Drive 或網址替換自己的 3D 模型（GLB / glTF，iOS 可另附 USDZ），也能開啟相機把模型疊在即時畫面上並拍照，或在手機上用 AR 把模型放進真實空間。左側是大型 3D 預覽，旁邊是替換模型與調整燈光、背景、陰影、擺放方式的控制面板。類似 model-viewer 示範頁或商品 AR 試放頁。">
+<meta name="claude:search" content="一個 AR 模型展示網頁，可從電腦、iPad 或網址替換自己的 3D 模型（GLB / glTF，iOS 可另附 USDZ），也能開啟相機把模型疊在即時畫面上並拍照，或在手機上用 AR 把模型放進真實空間。左側是大型 3D 預覽，旁邊是替換模型與調整燈光、背景、陰影、擺放方式的控制面板。類似 model-viewer 示範頁或商品 AR 試放頁。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;800&display=swap" rel="stylesheet">
 <style>
@@ -39,7 +39,7 @@ model-viewer{width:100%;height:100%;min-height:min(70vh,620px);--poster-color:tr
 .stage.live{position:fixed;inset:0;z-index:50;border-radius:0;background:#000!important;min-height:0}
 .stage.live model-viewer{position:absolute;inset:0;min-height:0}
 .stage.live #cam{display:block}
-.stage.live .arbtn,.stage.live .drop{display:none}
+.stage.live .arbtn,.stage.live .drop,.stage.empty .arbtn{display:none}
 .camui{position:absolute;left:0;right:0;bottom:0;display:none;flex-wrap:wrap;justify-content:center;gap:10px;padding:16px 12px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,#000a)}
 .stage.live .camui{display:flex}
 .camui button{min-height:48px;padding:0 18px;border-radius:999px;border:0;font-weight:700;background:#fffe;color:#1b1a17;cursor:pointer}
@@ -51,6 +51,14 @@ model-viewer{width:100%;height:100%;min-height:min(70vh,620px);--poster-color:tr
 .shot>div{display:grid;gap:12px;justify-items:center;max-width:min(92vw,900px)}
 .shot img{max-width:100%;max-height:70vh;border-radius:12px}
 .shot p{color:#fff;margin:0;font-size:14px;text-align:center}
+dialog.warn{border:0;border-top:6px solid var(--acc);border-radius:20px;padding:28px 24px 22px;width:min(92vw,380px);text-align:center;background:var(--panel);color:var(--ink);box-shadow:0 24px 70px #0007}
+dialog.warn[open]{animation:pop .22s ease-out}
+dialog.warn::backdrop{background:#000b}
+@keyframes pop{from{transform:scale(.9);opacity:0}}
+.warn .ic{width:60px;height:60px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:34px;font-weight:800;margin:0 auto 12px}
+.warn h3{margin:0 0 6px;font-size:24px;font-weight:800}
+.warn p{margin:0 0 20px;color:var(--mute);font-size:15px}
+.warn .row{justify-content:center}
 </style>
 <header>
   <h1>AR 模型展示</h1>
@@ -63,7 +71,7 @@ model-viewer{width:100%;height:100%;min-height:min(70vh,620px);--poster-color:tr
       <button slot="ar-button" class="arbtn">在你的空間中查看</button>
     </model-viewer>
     <div class="status"><span id="name">尚未載入模型</span><span id="arstate">AR：偵測中…</span></div>
-    <div class="drop" id="drop"><div><b>把 .glb 檔拖進來</b><span>也可以按「從裝置選擇模型」、從 Google Drive 或網址載入。</span></div></div>
+    <div class="drop" id="drop"><div><b>把 .glb 檔拖進來</b><span>也可以按「從裝置選擇模型」或從網址載入。</span></div></div>
     <div class="bar" id="bar"></div>
     <div class="camhint">單指拖曳旋轉・雙指縮放與移動</div>
     <div class="camui">
@@ -74,6 +82,15 @@ model-viewer{width:100%;height:100%;min-height:min(70vh,620px);--poster-color:tr
     </div>
   </section>
   <div class="shot" id="shot"><div><img id="shotimg" alt="AR 合成照片"><p id="shotnote">長按圖片即可儲存（iPad / 手機）</p><div class="row"><a class="file" id="save" download="ar-photo.png" href="#">下載照片</a><button class="btn" type="button" id="share">分享</button><button class="btn" type="button" id="shotclose" style="background:#fff;color:#1b1a17">關閉</button></div></div></div>
+  <dialog class="warn" id="warn" aria-labelledby="warnt">
+    <div class="ic" aria-hidden="true">!</div>
+    <h3 id="warnt">尚未載入模型</h3>
+    <p id="warnmsg">請先選擇 .glb 或 .gltf 模型，再開啟相機。</p>
+    <div class="row">
+      <button class="file" type="button" id="warnpick" style="border:0">選擇模型</button>
+      <button class="btn" type="button" id="warnclose">知道了</button>
+    </div>
+  </dialog>
 
 <style>
 aside{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;display:grid;gap:18px;align-content:start}
@@ -91,6 +108,7 @@ label.c{display:flex;align-items:center;gap:10px;min-height:40px;font-size:15px}
 label.c input{width:20px;height:20px;accent-color:var(--acc)}
 .note{font-size:13px;color:var(--mute);margin:0}
 .recent button{font-size:14px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
 </style>
   <aside>
     <div>
@@ -103,18 +121,9 @@ label.c input{width:20px;height:20px;accent-color:var(--acc)}
       <div class="row">
         <label class="file">從裝置選擇模型<input type="file" id="glb"></label>
         <label class="file alt">iOS 用 .usdz（選填）<input type="file" id="usdz"></label>
+        <button class="btn" type="button" id="remove" disabled>移除模型</button>
       </div>
       <p class="note" style="margin-top:8px">支援 .glb（建議）、.gltf、.usdz。iPad 會開啟「檔案」App，可選 iCloud、本機或已連結的 Google Drive。</p>
-    </div>
-
-    <div>
-      <h2>從 Google Drive 載入</h2>
-      <button class="file" type="button" id="picker" style="border:0;width:100%">瀏覽我的 Google Drive</button>
-      <form class="row" id="driveform" style="margin-top:8px">
-        <input type="url" id="drivelink" placeholder="貼上 Drive 分享連結">
-        <button class="btn" type="submit">載入</button>
-      </form>
-      <p class="note" id="drivenote" style="margin-top:8px"></p>
     </div>
 
     <div>
@@ -149,17 +158,14 @@ label.c input{width:20px;height:20px;accent-color:var(--acc)}
 
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
 <script>
-// ===== Google Drive 設定（自行架站時填入，見說明）=====
-const GOOGLE={
-  apiKey:'',    // Google Cloud 的 API 金鑰
-  clientId:'',  // OAuth 用戶端 ID（xxxx.apps.googleusercontent.com），「瀏覽我的 Drive」需要
-  appId:''      // Google Cloud 專案編號（純數字），「瀏覽我的 Drive」需要
-};
 {
 const $=id=>document.getElementById(id);
 const mv=$('mv'),stage=$('stage'),drop=$('drop'),bar=$('bar');
 let blobs=[];
 const recent=[];
+let state='none'; // none | loading | ready | error
+// model-viewer 移除 src 不會清掉畫面，改載入空場景
+const EMPTY='data:model/gltf+json,'+encodeURIComponent('{"asset":{"version":"2.0"},"scenes":[{"nodes":[]}],"scene":0}');
 // 本機檔案直接交給模型讀取器，不經過網路請求（部分網站環境會擋 blob: 連線）
 const localFiles=new Map();
 const realFetch=window.fetch.bind(window);
@@ -171,7 +177,7 @@ window.fetch=(input,init)=>{
 const localUrl=f=>{const u=URL.createObjectURL(f);blobs.push(u);localFiles.set(u,f);return u};
 
 function load(src,label,iosSrc){
-  mv.src=src;
+  mv.src=src;state='loading';$('remove').disabled=false;stage.classList.remove('empty');
   if(iosSrc!==undefined){iosSrc?mv.setAttribute('ios-src',iosSrc):mv.removeAttribute('ios-src')}
   $('name').textContent=label;
   drop.style.display='none';
@@ -183,7 +189,7 @@ function drawRecent(){
 }
 function fromFile(f){
   if(!f)return;
-  if(/\.usdz$/i.test(f.name)){mv.setAttribute('ios-src',localUrl(f));$('name').textContent+=' ＋ USDZ';return}
+  if(/\.usdz$/i.test(f.name)){mv.setAttribute('ios-src',localUrl(f));$('name').textContent+=' ＋ USDZ';$('remove').disabled=false;return}
   if(!/\.(glb|gltf)$/i.test(f.name)){$('name').textContent='請使用 .glb 或 .gltf 檔（目前：'+f.name+'）';return}
   load(localUrl(f),f.name);
 }
@@ -197,8 +203,8 @@ $('urlform').addEventListener('submit',e=>{e.preventDefault();const u=$('url').v
 stage.addEventListener('drop',e=>[...e.dataTransfer.files].forEach(fromFile));
 
 mv.addEventListener('progress',e=>{const p=e.detail.totalProgress;bar.style.width=(p*100)+'%';if(p>=1)setTimeout(()=>bar.style.width='0',400)});
-mv.addEventListener('error',()=>{$('name').textContent='載入失敗，請確認檔案或網址（需允許跨網域存取）'});
-mv.addEventListener('load',()=>{$('arstate').textContent=mv.canActivateAR?'AR：可用':'AR：此裝置不支援（請用手機開啟）'});
+mv.addEventListener('error',()=>{if(!mv.src||mv.src===EMPTY)return;state='error';$('name').textContent='載入失敗，請確認檔案或網址（需允許跨網域存取）'});
+mv.addEventListener('load',()=>{if(!mv.src||mv.src===EMPTY)return;state='ready';$('arstate').textContent=mv.canActivateAR?'AR：可用':'AR：此裝置不支援（請用手機開啟）'});
 mv.addEventListener('ar-status',e=>{if(e.detail.status==='failed')$('arstate').textContent='AR：啟動失敗'});
 
 const sliders={exposure:'exposure',shadow:'shadowIntensity',soft:'shadowSoftness'};
@@ -208,70 +214,28 @@ $('rotate').addEventListener('change',e=>mv.autoRotate=e.target.checked);
 $('placement').addEventListener('change',e=>mv.arPlacement=e.target.value);
 $('scale').addEventListener('change',e=>mv.arScale=e.target.value);
 
-// ===== Google Drive =====
-const note=$('drivenote');
-const say=t=>note.textContent=t;
-const sizeTxt=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.round(n/1024)+' KB';
+// ===== 移除模型 =====
+function removeModel(){
+  if(stream)stopCam();
+  mv.src=EMPTY;mv.removeAttribute('ios-src');stage.classList.add('empty');
+  blobs.forEach(u=>{URL.revokeObjectURL(u);localFiles.delete(u)});blobs=[];
+  $('glb').value='';$('usdz').value='';
+  bar.style.width='0';
+  $('name').textContent='尚未載入模型';$('arstate').textContent='AR：偵測中…';
+  drop.style.display='';
+  state='none';$('remove').disabled=true;
+}
+$('remove').onclick=removeModel;
 
-function driveId(s){
-  const m=s.match(/\/d\/([\w-]{20,})/)||s.match(/[?&]id=([\w-]{20,})/)||s.match(/^([\w-]{25,})$/);
-  return m&&m[1];
+// ===== 尚未載入模型提示 =====
+const warn=$('warn');
+function showWarn(){
+  $('warnmsg').textContent=state==='loading'?'模型還在載入中，請稍候再開啟相機。':state==='error'?'模型載入失敗，請重新選擇模型後再開啟相機。':'請先選擇 .glb 或 .gltf 模型，再開啟相機。';
+  warn.showModal();
 }
-async function loadDrive(id,token,name){
-  const base='https://www.googleapis.com/drive/v3/files/'+id;
-  const auth=token?{headers:{Authorization:'Bearer '+token}}:{};
-  const key=token?'':'&key='+GOOGLE.apiKey;
-  try{
-    if(!name){
-      const r=await fetch(base+'?fields=name&supportsAllDrives=true'+key,auth);
-      if(!r.ok)throw new Error(r.status===404||r.status===403?'找不到檔案或沒有權限（請把分享設為「知道連結的任何人」）':'讀取失敗（'+r.status+'）');
-      name=(await r.json()).name;
-    }
-    say('下載中：'+name);
-    const r=await fetch(base+'?alt=media&supportsAllDrives=true'+key,auth);
-    if(!r.ok)throw new Error('下載失敗（'+r.status+'）');
-    const total=+r.headers.get('Content-Length')||0,reader=r.body.getReader(),parts=[];
-    let got=0;
-    for(;;){const {done,value}=await reader.read();if(done)break;parts.push(value);got+=value.length;
-      bar.style.width=total?(got/total*100)+'%':'40%';say('下載中：'+name+'　'+sizeTxt(got)+(total?' / '+sizeTxt(total):''))}
-    bar.style.width='0';
-    fromFile(new File(parts,name));
-    say('已從 Drive 載入：'+name);
-  }catch(e){bar.style.width='0';say(e.message||'載入失敗')}
-}
-
-$('driveform').addEventListener('submit',e=>{
-  e.preventDefault();
-  if(!GOOGLE.apiKey){say('尚未設定 Google API 金鑰，無法用連結載入。');return}
-  const id=driveId($('drivelink').value.trim());
-  id?loadDrive(id,null):say('看不懂這個連結，請貼上 Drive 檔案的分享連結。');
-});
-
-let token=null,tokenClient=null,pickerReady=false;
-const script=src=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.append(s)});
-function showPicker(){
-  const view=new google.picker.DocsView(google.picker.ViewId.DOCS).setMode(google.picker.DocsViewMode.LIST).setIncludeFolders(true);
-  new google.picker.PickerBuilder().addView(view).setOAuthToken(token).setDeveloperKey(GOOGLE.apiKey).setAppId(GOOGLE.appId)
-    .setTitle('選擇 .glb / .gltf / .usdz 檔')
-    .setCallback(d=>{if(d.action===google.picker.Action.PICKED)d.docs.forEach(f=>loadDrive(f.id,token,f.name))})
-    .enableFeature(google.picker.Feature.MULTISELECT_ENABLED).build().setVisible(true);
-}
-if(GOOGLE.clientId&&GOOGLE.apiKey&&GOOGLE.appId){
-  say('可直接瀏覽你的 Drive，或貼上分享連結。');
-  Promise.all([script('https://accounts.google.com/gsi/client'),script('https://apis.google.com/js/api.js')])
-    .then(()=>new Promise(r=>gapi.load('picker',r)))
-    .then(()=>{
-      tokenClient=google.accounts.oauth2.initTokenClient({client_id:GOOGLE.clientId,scope:'https://www.googleapis.com/auth/drive.file',
-        callback:r=>{if(r.error){say('登入失敗：'+r.error);return}token=r.access_token;setTimeout(()=>token=null,(r.expires_in-60)*1000);showPicker()}});
-      pickerReady=true;
-    }).catch(()=>say('無法連到 Google，請確認網路，或在 Claude 預覽中改用自行架設的版本。'));
-}else{
-  say(GOOGLE.apiKey?'貼上分享連結即可載入（「瀏覽我的 Drive」需另填 clientId 與 appId）。':'Google Drive 尚未設定：請在檔案最下方的 GOOGLE 區塊填入金鑰後使用。');
-}
-$('picker').onclick=()=>{
-  if(!pickerReady){say(GOOGLE.clientId?'Google 元件還在載入，請稍候再按一次。':'尚未設定 clientId / appId，無法瀏覽 Drive。');return}
-  token?showPicker():tokenClient.requestAccessToken();
-};
+$('warnclose').onclick=()=>warn.close();
+$('warnpick').onclick=()=>{warn.close();$('glb').click()};
+warn.addEventListener('click',e=>{const r=warn.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)warn.close()});
 
 // ===== 相機 AR =====
 const cam=$('cam');let stream=null,facing='environment',saved=null;
@@ -289,7 +253,7 @@ async function startCam(){
   }
 }
 $('camon').onclick=async()=>{
-  if(!mv.src){$('camnote').textContent='請先載入模型。';return}
+  if(state!=='ready'){showWarn();return}
   if(!await startCam())return;
   saved={bg:stage.style.background,rotate:mv.autoRotate,orbit:mv.getCameraOrbit().toString(),target:mv.getCameraTarget().toString()};
   stage.classList.add('live');mv.autoRotate=false;
