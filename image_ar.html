@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>圖片辨識 AR</title>
+<meta name="description" content="在網頁上傳圖片與對應的 3D 模型，手機相機掃描到圖片時，模型會出現在圖片上並跟著圖片移動。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;800&display=swap" rel="stylesheet">
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "mindar-image":"https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image.prod.js",
+  "mindar-image-three":"https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+}}
+</script>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ea,#14130f);--panel:light-dark(#ffffff,#1f1d18);--ink:light-dark(#1b1a17,#f1ede4);--mute:light-dark(#6b665c,#a39d90);--line:light-dark(#e2ddd2,#34312a);--acc:#ff5a1f;--bad:#d93025}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.05;font-weight:800;margin:0}
+h2{font-size:17px;margin:0 0 10px;font-weight:800}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:8px 24px;max-width:1100px;margin:0 auto;padding:24px 16px 16px}
+header p{margin:0;color:var(--mute)}
+header a{color:var(--mute);font-size:14px}
+main{max-width:1100px;margin:0 auto;padding:0 16px 40px;display:grid;gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px}
+.note{font-size:13px;color:var(--mute);margin:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn,.file{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-weight:700;cursor:pointer;text-decoration:none;color:inherit}
+.btn.pri,.file.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.danger{color:var(--bad)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.file input{display:none}
+input[type=text]{flex:1 1 180px;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg)}
+input[type=range]{accent-color:var(--acc);width:100%}
+select{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--bg)}
+
+.start{display:grid;gap:10px}
+.start .btn{min-height:60px;font-size:19px;border-radius:14px}
+
+.add{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:640px){.add{grid-template-columns:minmax(0,1fr)}}
+.pick{display:grid;place-items:center;gap:6px;min-height:150px;border:2px dashed var(--line);border-radius:14px;padding:12px;text-align:center;cursor:pointer;position:relative;overflow:hidden}
+.pick:hover{border-color:var(--acc)}
+.pick input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.pick img{max-width:100%;max-height:140px;border-radius:8px}
+.pick b{font-size:16px}
+.pick span{font-size:13px;color:var(--mute);word-break:break-all}
+.prog{height:8px;border-radius:99px;background:var(--line);overflow:hidden;display:none}
+.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.msg{font-size:14px;margin:0;min-height:1.5em}
+.msg.err{color:var(--bad);font-weight:700}
+
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.item{border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:10px;background:var(--bg)}
+.item .top{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:center}
+.item img{width:96px;height:96px;object-fit:cover;border-radius:10px;background:var(--line)}
+.item .nm{font-weight:800;font-size:17px;border:0;background:transparent;padding:0;min-height:32px;width:100%}
+.item .nm:focus{border-bottom:2px solid var(--acc)}
+.item .meta{font-size:13px;color:var(--mute);word-break:break-all}
+.item label.f{display:grid;grid-template-columns:3.5em minmax(0,1fr) 3.5em;align-items:center;gap:8px;font-size:14px;min-height:36px}
+.item label.f output{text-align:end;color:var(--mute)}
+.item .row .btn,.item .row .file{min-height:38px;padding:0 12px;font-size:14px}
+.empty{color:var(--mute);text-align:center;padding:24px 8px}
+
+/* 掃描畫面 */
+#scan{position:fixed;inset:0;z-index:50;background:#000;display:none;color:#fff}
+#scan.on{display:block}
+#ar{position:absolute;inset:0;overflow:hidden;isolation:isolate}
+.sbar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(12px + env(safe-area-inset-top)) 12px 12px;background:linear-gradient(#000a,transparent);z-index:5}
+.pill{background:#000a;padding:6px 14px;border-radius:999px;font-size:14px;font-weight:700}
+.pill.ok{background:var(--acc)}
+.sbtn{min-height:44px;padding:0 18px;border-radius:999px;border:0;font-weight:700;background:#fffe;color:#1b1a17;cursor:pointer}
+.hint{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(78vw,60vh);aspect-ratio:1;z-index:4;pointer-events:none;display:grid;place-items:center}
+.hint::before{content:"";position:absolute;inset:0;border-radius:20px;background:
+ linear-gradient(#fff,#fff) 0 0/36px 5px,linear-gradient(#fff,#fff) 0 0/5px 36px,
+ linear-gradient(#fff,#fff) 100% 0/36px 5px,linear-gradient(#fff,#fff) 100% 0/5px 36px,
+ linear-gradient(#fff,#fff) 0 100%/36px 5px,linear-gradient(#fff,#fff) 0 100%/5px 36px,
+ linear-gradient(#fff,#fff) 100% 100%/36px 5px,linear-gradient(#fff,#fff) 100% 100%/5px 36px;background-repeat:no-repeat;opacity:.85}
+.hint p{margin:0;background:#000a;padding:6px 14px;border-radius:999px;font-size:14px}
+.thumbs{position:absolute;left:0;right:0;bottom:calc(16px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:8px;z-index:5;padding:0 12px;overflow-x:auto}
+.thumbs img{width:56px;height:56px;object-fit:cover;border-radius:8px;border:2px solid #fff8;flex:none}
+.adj{position:absolute;left:0;right:0;bottom:0;display:none;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:16px 12px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,#000b);z-index:6}
+.adj b{width:100%;text-align:center;font-size:15px}
+#scan.found .adj{display:flex}
+#scan.found .hint,#scan.found .thumbs{display:none}
+.loading{position:absolute;inset:0;display:none;place-items:center;z-index:7;background:#000c;text-align:center;padding:24px}
+.loading.on{display:grid}
+.loading p{margin:8px 0 0;font-size:15px}
+.spin{width:48px;height:48px;border-radius:50%;border:5px solid #fff3;border-top-color:var(--acc);margin:0 auto;animation:rot 1s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+.loading .btn{margin-top:16px;color:#1b1a17;background:#fff}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>圖片辨識 AR</h1>
+    <p>相機對準圖片，圖片上就會出現對應的 3D 模型</p>
+  </div>
+  <a href="ar_web.html">← 回到 3D 模型展示</a>
+</header>
+
+<main>
+  <section class="card start">
+    <button class="btn pri" type="button" id="go" disabled>開始掃描</button>
+    <p class="note" id="gonote">先在下方加入至少一組「圖片＋模型」。</p>
+  </section>
+
+  <section class="card">
+    <h2>新增圖片與模型</h2>
+    <form id="addform">
+      <div class="add">
+        <label class="pick" id="pickimg">
+          <input type="file" id="img" accept="image/*">
+          <b>① 選擇要辨識的圖片</b>
+          <span>JPG / PNG，細節多、對比高的圖最好認</span>
+        </label>
+        <label class="pick" id="pickmodel">
+          <input type="file" id="model" accept=".glb,.gltf,model/gltf-binary">
+          <b>② 選擇 3D 模型</b>
+          <span>.glb（建議）或內嵌資源的 .gltf</span>
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <input type="text" id="name" placeholder="名稱（選填）" maxlength="40">
+        <button class="btn pri" type="submit" id="addbtn" disabled>加入</button>
+      </div>
+      <div class="prog" id="prog" style="margin-top:12px"><i></i></div>
+      <p class="msg" id="addmsg" style="margin-top:8px"></p>
+    </form>
+    <p class="note">避免純色、文字很少或重複花紋的圖片。實際掃描時，圖片要完整出現在畫面裡、光線充足。</p>
+  </section>
+
+  <section class="card">
+    <h2 id="listtitle">已加入的組合</h2>
+    <div class="list" id="list"></div>
+    <p class="note" id="storenote" style="margin-top:12px">資料只存在這台裝置的這個瀏覽器裡，換手機或清除瀏覽資料就會消失。</p>
+  </section>
+</main>
+
+<div id="scan" role="dialog" aria-label="掃描畫面">
+  <div id="ar"></div>
+  <div class="sbar"><span class="pill" id="sstate">對準圖片…</span><button class="sbtn" type="button" id="stop">結束</button></div>
+  <div class="hint"><p>把相機對準下方任一張圖片</p></div>
+  <div class="thumbs" id="thumbs"></div>
+  <div class="adj">
+    <b id="adjname"></b>
+    <button class="sbtn" type="button" data-a="smaller">縮小</button>
+    <button class="sbtn" type="button" data-a="bigger">放大</button>
+    <button class="sbtn" type="button" data-a="rotate">旋轉 45°</button>
+    <button class="sbtn" type="button" data-a="pose" id="posebtn">平放</button>
+  </div>
+  <div class="loading on" id="loading"><div><div class="spin"></div><p id="loadmsg">正在準備…</p><button class="btn" type="button" id="loadclose" hidden>關閉</button></div></div>
+</div>
+
+<script type="module">
+const $=id=>document.getElementById(id);
+
+// ===== 資料庫（IndexedDB，只存在本機）=====
+const dbp=new Promise((ok,no)=>{
+  const r=indexedDB.open('image-ar',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('targets',{keyPath:'id'});
+  r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);
+});
+async function tx(mode,fn){
+  const db=await dbp;
+  return new Promise((ok,no)=>{
+    const t=db.transaction('targets',mode),r=fn(t.objectStore('targets'));
+    t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>no(t.error);
+  });
+}
+const allTargets=async()=>(await tx('readonly',s=>s.getAll())).sort((a,b)=>a.created-b.created);
+const getTarget=id=>tx('readonly',s=>s.get(id));
+const putTarget=t=>tx('readwrite',s=>s.put(t));
+const delTarget=id=>tx('readwrite',s=>s.delete(id));
+navigator.storage?.persist?.().then(p=>{if(p)$('storenote').textContent='資料只存在這台裝置的這個瀏覽器裡（已設為保留，不會被自動清除）。換手機或清除瀏覽資料就會消失。'}).catch(()=>{});
+
+const sizeTxt=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.round(n/1024)+' KB';
+const errTxt=e=>e&&e.name==='QuotaExceededError'?'裝置空間不足，請刪除一些組合或改用較小的模型。':(e&&e.message)||'發生錯誤';
+
+// ===== 圖片分析（產生辨識資料）=====
+let mindMod=null;
+const loadMind=()=>mindMod||(mindMod=import('mindar-image'));
+function readImage(file){
+  return new Promise((ok,no)=>{
+    const u=URL.createObjectURL(file),im=new Image();
+    im.onload=()=>{URL.revokeObjectURL(u);ok(im)};
+    im.onerror=()=>{URL.revokeObjectURL(u);no(new Error('無法讀取這張圖片，請改用 JPG 或 PNG。'))};
+    im.src=u;
+  });
+}
+async function prepareImage(file,onProgress){
+  const im=await readImage(file);
+  const k=Math.min(1,1000/Math.max(im.naturalWidth,im.naturalHeight));
+  const c=document.createElement('canvas');
+  c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);
+  c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+  const {Compiler}=await loadMind();
+  const comp=new Compiler();
+  await comp.compileImageTargets([c],p=>onProgress(Math.min(99,p)));
+  const mind=comp.exportData();
+  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
+  return {img:await blob.arrayBuffer(),mind:mind.slice(),w:c.width,h:c.height};
+}
+
+// ===== 模型讀取 =====
+let loaderP=null;
+function getLoader(){
+  return loaderP||(loaderP=(async()=>{
+    const [{GLTFLoader},{DRACOLoader},{MeshoptDecoder}]=await Promise.all([
+      import('three/addons/loaders/GLTFLoader.js'),import('three/addons/loaders/DRACOLoader.js'),import('three/addons/libs/meshopt_decoder.module.js')]);
+    const l=new GLTFLoader();
+    const d=new DRACOLoader();d.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+    l.setDRACOLoader(d);l.setMeshoptDecoder(MeshoptDecoder);
+    return l;
+  })());
+}
+async function parseModel(buf){
+  const l=await getLoader();
+  try{return await l.parseAsync(buf,'')}
+  catch(e){throw new Error('無法讀取這個模型。請使用 .glb 檔（.gltf 必須把貼圖與資料內嵌在檔案裡）。')}
+}
+
+// ===== 新增表單 =====
+let newImg=null,newModel=null;
+function setPick(el,title,sub,imgUrl){
+  el.querySelector('b').textContent=title;el.querySelector('span').textContent=sub;
+  let i=el.querySelector('img');
+  if(imgUrl){if(!i){i=document.createElement('img');i.alt='';el.insertBefore(i,el.querySelector('b'))}if(i.src)URL.revokeObjectURL(i.src);i.src=imgUrl}
+}
+const addMsg=(t,err)=>{$('addmsg').textContent=t;$('addmsg').className='msg'+(err?' err':'')};
+const prog=(p)=>{$('prog').style.display=p==null?'none':'block';$('prog').firstElementChild.style.width=(p||0)+'%'};
+const canAdd=()=>$('addbtn').disabled=!(newImg&&newModel);
+
+$('img').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  newImg=f;setPick($('pickimg'),'① 圖片：'+f.name,'點一下可以換別張',URL.createObjectURL(f));
+  if(!$('name').value)$('name').value=f.name.replace(/\.[^.]+$/,'');
+  canAdd();addMsg('');
+};
+$('model').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(!/\.(glb|gltf)$/i.test(f.name)){addMsg('模型請用 .glb 或 .gltf 檔（目前：'+f.name+'）',true);e.target.value='';return}
+  newModel=f;setPick($('pickmodel'),'② 模型：'+f.name,sizeTxt(f.size)+'・點一下可以換別個');
+  canAdd();addMsg('');
+};
+$('addform').onsubmit=async e=>{
+  e.preventDefault();if(!newImg||!newModel)return;
+  const btn=$('addbtn');btn.disabled=true;
+  try{
+    addMsg('檢查模型中…');prog(0);
+    const modelBuf=await newModel.arrayBuffer();
+    await parseModel(modelBuf);
+    addMsg('分析圖片中，第一次會比較久…');
+    const im=await prepareImage(newImg,p=>{prog(p);addMsg('分析圖片中… '+Math.round(p)+'%')});
+    await putTarget({id:crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random()),
+      name:$('name').value.trim()||newImg.name.replace(/\.[^.]+$/,''),created:Date.now(),
+      ...im,model:modelBuf,modelName:newModel.name,scale:1,rot:0,pose:'stand'});
+    addMsg('已加入：'+($('name').value.trim()||newImg.name));
+    newImg=newModel=null;$('addform').reset();
+    setPick($('pickimg'),'① 選擇要辨識的圖片','JPG / PNG，細節多、對比高的圖最好認');
+    const i=$('pickimg').querySelector('img');if(i){URL.revokeObjectURL(i.src);i.remove()}
+    setPick($('pickmodel'),'② 選擇 3D 模型','.glb（建議）或內嵌資源的 .gltf');
+    render();
+  }catch(err){addMsg(errTxt(err),true)}
+  finally{prog(null);canAdd()}
+};
+
+// ===== 清單 =====
+let urls=[];
+const imgUrl=t=>{const u=URL.createObjectURL(new Blob([t.img],{type:'image/jpeg'}));urls.push(u);return u};
+async function render(){
+  urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
+  const list=await allTargets(),box=$('list');
+  box.innerHTML='';
+  $('listtitle').textContent='已加入的組合（'+list.length+'）';
+  $('go').disabled=!list.length;
+  $('gonote').textContent=list.length?'允許使用相機後，把鏡頭對準已加入的圖片。可以在掃描時直接調整模型大小與方向。':'先在下方加入至少一組「圖片＋模型」。';
+  if(!list.length){box.innerHTML='<p class="empty">還沒有任何組合。</p>';return}
+  for(const t of list){
+    const el=document.createElement('div');el.className='item';
+    el.innerHTML=`<div class="top"><img alt=""><div><input class="nm" type="text" maxlength="40" aria-label="名稱"><div class="meta"></div></div></div>
+      <label class="f">大小<input type="range" min="0.2" max="3" step="0.1" data-k="scale"><output></output></label>
+      <label class="f">轉向<input type="range" min="0" max="345" step="15" data-k="rot"><output></output></label>
+      <div class="row"><select data-k="pose" aria-label="擺放方式"><option value="stand">站在圖片上</option><option value="flat">平貼在圖片上</option></select></div>
+      <div class="row">
+        <label class="file">換圖片<input type="file" accept="image/*" data-r="img"></label>
+        <label class="file">換模型<input type="file" accept=".glb,.gltf,model/gltf-binary" data-r="model"></label>
+        <button class="btn danger" type="button" data-r="del">刪除</button>
+      </div>
+      <div class="prog"><i></i></div><p class="msg"></p>`;
+    el.querySelector('img').src=imgUrl(t);
+    const nm=el.querySelector('.nm');nm.value=t.name;
+    const meta=el.querySelector('.meta');meta.textContent=t.modelName+'・'+sizeTxt(t.model.byteLength);
+    const msg=(s,err)=>{const m=el.querySelector('.msg');m.textContent=s;m.className='msg'+(err?' err':'')};
+    const pr=p=>{const b=el.querySelector('.prog');b.style.display=p==null?'none':'block';b.firstElementChild.style.width=(p||0)+'%'};
+    const save=async patch=>{const cur=await getTarget(t.id);Object.assign(cur,patch);await putTarget(cur);Object.assign(t,patch)};
+    nm.onchange=()=>save({name:nm.value.trim()||t.name});
+    el.querySelectorAll('[data-k]').forEach(inp=>{
+      const k=inp.dataset.k,out=inp.nextElementSibling;
+      const show=()=>{if(out)out.textContent=k==='scale'?(+inp.value).toFixed(1)+'×':inp.value+'°'};
+      inp.value=t[k];show();
+      inp.oninput=show;
+      inp.onchange=()=>save({[k]:k==='pose'?inp.value:+inp.value});
+    });
+    el.querySelector('[data-r=img]').onchange=async e=>{
+      const f=e.target.files[0];if(!f)return;
+      try{msg('分析圖片中…');const im=await prepareImage(f,p=>{pr(p);msg('分析圖片中… '+Math.round(p)+'%')});await save(im);msg('');render()}
+      catch(err){msg(errTxt(err),true)}finally{pr(null)}
+    };
+    el.querySelector('[data-r=model]').onchange=async e=>{
+      const f=e.target.files[0];if(!f)return;
+      if(!/\.(glb|gltf)$/i.test(f.name)){msg('模型請用 .glb 或 .gltf 檔',true);return}
+      try{msg('檢查模型中…');const buf=await f.arrayBuffer();await parseModel(buf);await save({model:buf,modelName:f.name});render()}
+      catch(err){msg(errTxt(err),true)}
+    };
+    el.querySelector('[data-r=del]').onclick=async()=>{
+      if(!confirm('確定要刪除「'+t.name+'」嗎？圖片和模型都會從這台裝置移除。'))return;
+      await delTarget(t.id);render();
+    };
+    box.append(el);
+  }
+}
+render();
+
+// ===== 掃描 =====
+let session=null;
+const scan=$('scan');
+const loading=(t,canClose)=>{$('loading').classList.toggle('on',!!t);$('loadmsg').textContent=t||'';$('loadclose').hidden=!canClose;$('loading').querySelector('.spin').style.display=canClose?'none':''};
+
+function applyPose(e){
+  const {t,pose,spin,model,box,base}=e,stand=t.pose!=='flat';
+  pose.rotation.set(stand?Math.PI/2:0,0,0);
+  spin.rotation.set(0,0,0);spin.rotation[stand?'y':'z']=t.rot*Math.PI/180;
+  spin.scale.setScalar(base*t.scale);
+  const c=box.getCenter(box.min.clone());
+  model.position.set(-c.x,stand?-box.min.y:-c.y,stand?-c.z:-box.min.z);
+}
+
+async function startScan(){
+  const list=await allTargets();if(!list.length)return;
+  scan.classList.add('on');scan.classList.remove('found');document.body.style.overflow='hidden';
+  $('sstate').textContent='對準圖片…';$('sstate').className='pill';
+  $('thumbs').innerHTML='';list.forEach(t=>{const i=document.createElement('img');i.src=imgUrl(t);i.alt=t.name;$('thumbs').append(i)});
+  const s=session={entries:[],urls:[],mind:null,current:null,stopped:false};
+  try{
+    loading('載入 AR 元件…');
+    const [THREE,{MindARThree},{Compiler},{RoomEnvironment}]=await Promise.all([
+      import('three'),import('mindar-image-three'),loadMind(),import('three/addons/environments/RoomEnvironment.js')]);
+    if(s.stopped)return;
+
+    // 合併每張圖的辨識資料
+    const comp=new Compiler(),data=[];
+    list.forEach(t=>data.push(...comp.importData(t.mind)));
+    comp.data=data;
+    const mindUrl=URL.createObjectURL(new Blob([comp.exportData()]));s.urls.push(mindUrl);
+
+    const mind=s.mind=new MindARThree({container:$('ar'),imageTargetSrc:mindUrl,maxTrack:1,
+      uiLoading:'no',uiScanning:'no',uiError:'no',filterMinCF:0.0001,filterBeta:0.001});
+    const {renderer,scene,camera}=mind;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    const pm=new THREE.PMREMGenerator(renderer);
+    scene.environment=pm.fromScene(new RoomEnvironment(),0.04).texture;
+    scene.add(new THREE.HemisphereLight(0xffffff,0x666666,0.8));
+    const sun=new THREE.DirectionalLight(0xffffff,1.2);sun.position.set(0.5,1,1.5);scene.add(sun);
+
+    loading('載入模型…');
+    for(let i=0;i<list.length;i++){
+      const t=list[i],gltf=await parseModel(t.model.slice(0));
+      if(s.stopped)return;
+      const anchor=mind.addAnchor(i),pose=new THREE.Group(),spin=new THREE.Group(),model=gltf.scene;
+      const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3());
+      const e={t,pose,spin,model,box,base:1/Math.max(size.x,size.y,size.z,1e-6),mixer:null};
+      spin.add(model);pose.add(spin);anchor.group.add(pose);
+      if(gltf.animations.length){e.mixer=new THREE.AnimationMixer(model);gltf.animations.forEach(a=>e.mixer.clipAction(a).play())}
+      applyPose(e);
+      anchor.onTargetFound=()=>{s.current=e;scan.classList.add('found');$('sstate').textContent='已辨識：'+t.name;$('sstate').className='pill ok';showAdj()};
+      anchor.onTargetLost=()=>{if(s.current===e)s.current=null;if(!s.current){scan.classList.remove('found');$('sstate').textContent='對準圖片…';$('sstate').className='pill'}};
+      s.entries.push(e);
+    }
+
+    loading('啟動相機…');
+    try{await mind.start()}catch(err){throw new Error('無法開啟相機。請確認網頁是用 HTTPS 開啟，並允許使用相機。')}
+    if(s.stopped){cleanup(s);return}
+    loading(null);
+    const clock=new THREE.Clock();
+    renderer.setAnimationLoop(()=>{const d=clock.getDelta();s.entries.forEach(e=>e.mixer&&e.mixer.update(d));renderer.render(scene,camera)});
+  }catch(err){
+    console.error(err);
+    if(!s.stopped)loading((err&&err.message)||'AR 啟動失敗',true);
+  }
+}
+
+function showAdj(){const e=session&&session.current;if(!e)return;$('adjname').textContent=e.t.name;$('posebtn').textContent=e.t.pose==='flat'?'站立':'平放'}
+let saveTimer=null;
+scan.querySelector('.adj').onclick=ev=>{
+  const a=ev.target.dataset&&ev.target.dataset.a,e=session&&session.current;if(!a||!e)return;
+  const t=e.t;
+  if(a==='smaller')t.scale=Math.max(0.1,+(t.scale/1.2).toFixed(2));
+  if(a==='bigger')t.scale=Math.min(10,+(t.scale*1.2).toFixed(2));
+  if(a==='rotate')t.rot=(t.rot+45)%360;
+  if(a==='pose')t.pose=t.pose==='flat'?'stand':'flat';
+  applyPose(e);showAdj();
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(async()=>{const cur=await getTarget(t.id);if(cur){cur.scale=t.scale;cur.rot=t.rot;cur.pose=t.pose;await putTarget(cur)}},400);
+};
+
+function cleanup(s){
+  const m=s.mind;
+  if(m){
+    try{m.renderer.setAnimationLoop(null)}catch{}
+    try{if(m.controller)m.controller.dispose()}catch{}
+    try{if(m.video){m.video.srcObject&&m.video.srcObject.getTracks().forEach(t=>t.stop());m.video.remove()}}catch{}
+    try{m.renderer.dispose();m.renderer.domElement.remove();m.cssRenderer.domElement.remove()}catch{}
+  }
+  s.urls.forEach(u=>URL.revokeObjectURL(u));
+}
+function stopScan(){
+  const s=session;session=null;
+  if(s){s.stopped=true;cleanup(s)}
+  $('ar').innerHTML='';
+  scan.classList.remove('on','found');document.body.style.overflow='';
+  loading('正在準備…');
+  render();
+}
+$('go').onclick=startScan;
+$('stop').onclick=stopScan;
+$('loadclose').onclick=stopScan;
+addEventListener('keydown',e=>{if(e.key==='Escape'&&scan.classList.contains('on'))stopScan()});
+</script>
+</body>
+</html>

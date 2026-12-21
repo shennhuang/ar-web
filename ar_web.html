@@ -22,6 +22,7 @@ button,input,select{font:inherit;font-size:16px;color:inherit}
 <style>
 header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:8px 24px;max-width:1240px;margin:0 auto;padding:24px 16px 16px}
 header p{margin:0;color:var(--mute)}
+header a{color:var(--acc);font-weight:700}
 main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;max-width:1240px;margin:0 auto;padding:0 16px 32px}
 @media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
 .stage{position:relative;background:var(--stage);border-radius:18px;overflow:hidden;min-height:min(70vh,620px)}
@@ -62,7 +63,7 @@ dialog.warn::backdrop{background:#000b}
 </style>
 <header>
   <h1>AR 模型展示</h1>
-  <p>換上你的模型，在手機上點「在你的空間中查看」</p>
+  <p>換上你的模型，在手機上點「在你的空間中查看」・<a href="image_ar.html">圖片辨識 AR →</a></p>
 </header>
 <main>
   <section class="stage" id="stage">
