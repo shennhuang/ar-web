@@ -86,9 +86,9 @@ select{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0
 .hint p{margin:0;background:#000a;padding:6px 14px;border-radius:999px;font-size:14px}
 .thumbs{position:absolute;left:0;right:0;bottom:calc(16px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:8px;z-index:5;padding:0 12px;overflow-x:auto}
 .thumbs img{width:56px;height:56px;object-fit:cover;border-radius:8px;border:2px solid #fff8;flex:none}
-.adj{position:absolute;left:0;right:0;bottom:0;display:none;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:16px 12px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,#000b);z-index:6}
+.adj{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:16px 12px calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,#000b);z-index:6}
 .adj b{width:100%;text-align:center;font-size:15px}
-#scan.found .adj{display:flex}
+#scan:not(.found) .adj{display:none}
 #scan.found .hint,#scan.found .thumbs{display:none}
 .loading{position:absolute;inset:0;display:none;place-items:center;z-index:7;background:#000c;text-align:center;padding:24px}
 .loading.on{display:grid}
@@ -96,6 +96,12 @@ select{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0
 .spin{width:48px;height:48px;border-radius:50%;border:5px solid #fff3;border-top-color:var(--acc);margin:0 auto;animation:rot 1s linear infinite}
 @keyframes rot{to{transform:rotate(360deg)}}
 .loading .btn{margin-top:16px;color:#1b1a17;background:#fff}
+/* 預覽畫面 */
+#pv{position:fixed;inset:0;z-index:55;display:none;color:#fff;background:radial-gradient(circle at 50% 40%,#45413a,#12110e 75%)}
+#pv.on{display:block}
+#pvview{position:absolute;inset:0;touch-action:none}
+#pvview canvas{display:block}
+.pvhint{position:absolute;top:calc(64px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:#000a;font-size:13px;padding:6px 12px;border-radius:999px;white-space:nowrap;z-index:5;pointer-events:none}
 </style>
 </head>
 <body>
@@ -158,6 +164,20 @@ select{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0
     <button class="sbtn" type="button" data-a="pose" id="posebtn">平放</button>
   </div>
   <div class="loading on" id="loading"><div><div class="spin"></div><p id="loadmsg">正在準備…</p><button class="btn" type="button" id="loadclose" hidden>關閉</button></div></div>
+</div>
+
+<div id="pv" role="dialog" aria-label="預覽">
+  <div id="pvview"></div>
+  <div class="sbar"><span class="pill ok" id="pvname"></span><button class="sbtn" type="button" id="pvclose">關閉</button></div>
+  <div class="pvhint">拖曳旋轉視角・雙指或滾輪縮放</div>
+  <div class="adj" id="pvadj">
+    <b>這就是掃描到圖片時看到的樣子</b>
+    <button class="sbtn" type="button" data-a="smaller">縮小</button>
+    <button class="sbtn" type="button" data-a="bigger">放大</button>
+    <button class="sbtn" type="button" data-a="rotate">旋轉 45°</button>
+    <button class="sbtn" type="button" data-a="pose" id="pvpose">平放</button>
+  </div>
+  <div class="loading on" id="pvloading"><div><div class="spin"></div><p id="pvmsg">載入預覽…</p><button class="btn" type="button" id="pvlclose" hidden>關閉</button></div></div>
 </div>
 
 <script type="module">
@@ -260,7 +280,8 @@ $('addform').onsubmit=async e=>{
     await parseModel(modelBuf);
     addMsg('分析圖片中，第一次會比較久…');
     const im=await prepareImage(newImg,p=>{prog(p);addMsg('分析圖片中… '+Math.round(p)+'%')});
-    await putTarget({id:crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random()),
+    const id=crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random());
+    await putTarget({id,
       name:$('name').value.trim()||newImg.name.replace(/\.[^.]+$/,''),created:Date.now(),
       ...im,model:modelBuf,modelName:newModel.name,scale:1,rot:0,pose:'stand'});
     addMsg('已加入：'+($('name').value.trim()||newImg.name));
@@ -268,7 +289,8 @@ $('addform').onsubmit=async e=>{
     setPick($('pickimg'),'① 選擇要辨識的圖片','JPG / PNG，細節多、對比高的圖最好認');
     const i=$('pickimg').querySelector('img');if(i){URL.revokeObjectURL(i.src);i.remove()}
     setPick($('pickmodel'),'② 選擇 3D 模型','.glb（建議）或內嵌資源的 .gltf');
-    render();
+    await render();
+    openPreview(id);
   }catch(err){addMsg(errTxt(err),true)}
   finally{prog(null);canAdd()}
 };
@@ -291,6 +313,7 @@ async function render(){
       <label class="f">轉向<input type="range" min="0" max="345" step="15" data-k="rot"><output></output></label>
       <div class="row"><select data-k="pose" aria-label="擺放方式"><option value="stand">站在圖片上</option><option value="flat">平貼在圖片上</option></select></div>
       <div class="row">
+        <button class="btn pri" type="button" data-r="pv">預覽</button>
         <label class="file">換圖片<input type="file" accept="image/*" data-r="img"></label>
         <label class="file">換模型<input type="file" accept=".glb,.gltf,model/gltf-binary" data-r="model"></label>
         <button class="btn danger" type="button" data-r="del">刪除</button>
@@ -321,6 +344,7 @@ async function render(){
       try{msg('檢查模型中…');const buf=await f.arrayBuffer();await parseModel(buf);await save({model:buf,modelName:f.name});render()}
       catch(err){msg(errTxt(err),true)}
     };
+    el.querySelector('[data-r=pv]').onclick=()=>openPreview(t.id);
     el.querySelector('[data-r=del]').onclick=async()=>{
       if(!confirm('確定要刪除「'+t.name+'」嗎？圖片和模型都會從這台裝置移除。'))return;
       await delTarget(t.id);render();
@@ -342,6 +366,33 @@ function applyPose(e){
   spin.scale.setScalar(base*t.scale);
   const c=box.getCenter(box.min.clone());
   model.position.set(-c.x,stand?-box.min.y:-c.y,stand?-c.z:-box.min.z);
+}
+
+function makeEntry(THREE,gltf,t){
+  const pose=new THREE.Group(),spin=new THREE.Group(),model=gltf.scene;
+  const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3());
+  const e={t,pose,spin,model,box,base:1/Math.max(size.x,size.y,size.z,1e-6),mixer:null};
+  spin.add(model);pose.add(spin);
+  if(gltf.animations.length){e.mixer=new THREE.AnimationMixer(model);gltf.animations.forEach(a=>e.mixer.clipAction(a).play())}
+  applyPose(e);
+  return e;
+}
+let saveTimer=null,pending=null;
+function persist(t){
+  clearTimeout(saveTimer);pending=t;
+  saveTimer=setTimeout(flush,400);
+}
+async function flush(){
+  clearTimeout(saveTimer);const t=pending;pending=null;if(!t)return;
+  const cur=await getTarget(t.id);if(cur){cur.scale=t.scale;cur.rot=t.rot;cur.pose=t.pose;await putTarget(cur)}
+}
+function adjust(e,a){
+  const t=e.t;
+  if(a==='smaller')t.scale=Math.max(0.1,+(t.scale/1.2).toFixed(2));
+  if(a==='bigger')t.scale=Math.min(10,+(t.scale*1.2).toFixed(2));
+  if(a==='rotate')t.rot=(t.rot+45)%360;
+  if(a==='pose')t.pose=t.pose==='flat'?'stand':'flat';
+  applyPose(e);persist(t);
 }
 
 async function startScan(){
@@ -375,12 +426,8 @@ async function startScan(){
     for(let i=0;i<list.length;i++){
       const t=list[i],gltf=await parseModel(t.model.slice(0));
       if(s.stopped)return;
-      const anchor=mind.addAnchor(i),pose=new THREE.Group(),spin=new THREE.Group(),model=gltf.scene;
-      const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3());
-      const e={t,pose,spin,model,box,base:1/Math.max(size.x,size.y,size.z,1e-6),mixer:null};
-      spin.add(model);pose.add(spin);anchor.group.add(pose);
-      if(gltf.animations.length){e.mixer=new THREE.AnimationMixer(model);gltf.animations.forEach(a=>e.mixer.clipAction(a).play())}
-      applyPose(e);
+      const anchor=mind.addAnchor(i),e=makeEntry(THREE,gltf,t);
+      anchor.group.add(e.pose);
       anchor.onTargetFound=()=>{s.current=e;scan.classList.add('found');$('sstate').textContent='已辨識：'+t.name;$('sstate').className='pill ok';showAdj()};
       anchor.onTargetLost=()=>{if(s.current===e)s.current=null;if(!s.current){scan.classList.remove('found');$('sstate').textContent='對準圖片…';$('sstate').className='pill'}};
       s.entries.push(e);
@@ -399,17 +446,9 @@ async function startScan(){
 }
 
 function showAdj(){const e=session&&session.current;if(!e)return;$('adjname').textContent=e.t.name;$('posebtn').textContent=e.t.pose==='flat'?'站立':'平放'}
-let saveTimer=null;
 scan.querySelector('.adj').onclick=ev=>{
   const a=ev.target.dataset&&ev.target.dataset.a,e=session&&session.current;if(!a||!e)return;
-  const t=e.t;
-  if(a==='smaller')t.scale=Math.max(0.1,+(t.scale/1.2).toFixed(2));
-  if(a==='bigger')t.scale=Math.min(10,+(t.scale*1.2).toFixed(2));
-  if(a==='rotate')t.rot=(t.rot+45)%360;
-  if(a==='pose')t.pose=t.pose==='flat'?'stand':'flat';
-  applyPose(e);showAdj();
-  clearTimeout(saveTimer);
-  saveTimer=setTimeout(async()=>{const cur=await getTarget(t.id);if(cur){cur.scale=t.scale;cur.rot=t.rot;cur.pose=t.pose;await putTarget(cur)}},400);
+  adjust(e,a);showAdj();
 };
 
 function cleanup(s){
@@ -428,12 +467,86 @@ function stopScan(){
   $('ar').innerHTML='';
   scan.classList.remove('on','found');document.body.style.overflow='';
   loading('正在準備…');
-  render();
+  flush().then(render);
 }
+// ===== 預覽（不用相機，看模型放在圖片上的樣子）=====
+const pv=$('pv');let pvs=null;
+const pvLoading=(t,canClose)=>{$('pvloading').classList.toggle('on',!!t);$('pvmsg').textContent=t||'';$('pvlclose').hidden=!canClose;$('pvloading').querySelector('.spin').style.display=canClose?'none':''};
+const pvPoseTxt=()=>{if(pvs&&pvs.entry)$('pvpose').textContent=pvs.entry.t.pose==='flat'?'站立':'平放'};
+async function openPreview(id){
+  closePreview(true);
+  const t=await getTarget(id);if(!t)return;
+  const s=pvs={t,stopped:false,urls:[]};
+  pv.classList.add('on');document.body.style.overflow='hidden';
+  $('pvname').textContent=t.name;pvLoading('載入預覽…');
+  try{
+    const [THREE,{OrbitControls},{RoomEnvironment}]=await Promise.all([
+      import('three'),import('three/addons/controls/OrbitControls.js'),import('three/addons/environments/RoomEnvironment.js')]);
+    const gltf=await parseModel(t.model.slice(0));
+    const u=URL.createObjectURL(new Blob([t.img],{type:'image/jpeg'}));s.urls.push(u);
+    const tex=await new THREE.TextureLoader().loadAsync(u);tex.colorSpace=THREE.SRGBColorSpace;
+    if(s.stopped)return;
+
+    const view=$('pvview');
+    const renderer=s.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+    renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+    view.append(renderer.domElement);
+    const scene=new THREE.Scene();
+    scene.environment=new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(),0.04).texture;
+    scene.add(new THREE.HemisphereLight(0xffffff,0x666666,0.8));
+    const sun=new THREE.DirectionalLight(0xffffff,1.2);sun.position.set(0.6,2,1.2);sun.castShadow=true;
+    sun.shadow.mapSize.set(1024,1024);Object.assign(sun.shadow.camera,{left:-2,right:2,top:2,bottom:-2,near:0.1,far:8});sun.shadow.bias=-0.0005;
+    scene.add(sun);
+
+    // 和掃描時相同的座標：圖片寬 1、置中、法線 +Z；整組轉成平放在桌面
+    const root=new THREE.Group();root.rotation.x=-Math.PI/2;scene.add(root);
+    const ar=(t.h&&t.w)?t.h/t.w:1;
+    root.add(new THREE.Mesh(new THREE.PlaneGeometry(1,ar),new THREE.MeshBasicMaterial({map:tex,toneMapped:false,side:THREE.DoubleSide})));
+    const shadow=new THREE.Mesh(new THREE.PlaneGeometry(6,6),new THREE.ShadowMaterial({opacity:0.3}));
+    shadow.position.z=0.002;shadow.receiveShadow=true;root.add(shadow);
+    const e=s.entry=makeEntry(THREE,gltf,t);
+    e.model.traverse(o=>{if(o.isMesh)o.castShadow=true});
+    root.add(e.pose);pvPoseTxt();
+
+    const cam=new THREE.PerspectiveCamera(40,1,0.01,100);
+    const d=1.6*Math.max(1,ar,t.scale);cam.position.set(0,d*0.75,d);
+    const ctl=s.ctl=new OrbitControls(cam,renderer.domElement);
+    ctl.target.set(0,0.1,0);ctl.enableDamping=true;ctl.enablePan=false;
+    ctl.maxPolarAngle=Math.PI/2-0.03;ctl.minDistance=0.3;ctl.maxDistance=10;
+    const resize=()=>{const w=view.clientWidth,h=view.clientHeight;if(!w||!h)return;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()};
+    s.ro=new ResizeObserver(resize);s.ro.observe(view);resize();
+    const clock=new THREE.Clock();
+    renderer.setAnimationLoop(()=>{const dt=clock.getDelta();e.mixer&&e.mixer.update(dt);ctl.update();renderer.render(scene,cam)});
+    pvLoading(null);
+  }catch(err){
+    console.error(err);
+    if(!s.stopped)pvLoading(errTxt(err),true);
+  }
+}
+function closePreview(silent){
+  const s=pvs;pvs=null;
+  if(s){
+    s.stopped=true;
+    try{s.renderer&&s.renderer.setAnimationLoop(null)}catch{}
+    try{s.ro&&s.ro.disconnect();s.ctl&&s.ctl.dispose()}catch{}
+    try{if(s.renderer){s.renderer.dispose();s.renderer.domElement.remove()}}catch{}
+    s.urls.forEach(u=>URL.revokeObjectURL(u));
+  }
+  $('pvview').innerHTML='';
+  if(silent)return;
+  pv.classList.remove('on');document.body.style.overflow='';
+  flush().then(render);
+}
+$('pvadj').onclick=ev=>{const a=ev.target.dataset&&ev.target.dataset.a;if(!a||!pvs||!pvs.entry)return;adjust(pvs.entry,a);pvPoseTxt()};
+$('pvclose').onclick=()=>closePreview();
+$('pvlclose').onclick=()=>closePreview();
+
 $('go').onclick=startScan;
 $('stop').onclick=stopScan;
 $('loadclose').onclick=stopScan;
-addEventListener('keydown',e=>{if(e.key==='Escape'&&scan.classList.contains('on'))stopScan()});
+addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(pv.classList.contains('on'))closePreview();else if(scan.classList.contains('on'))stopScan()});
 </script>
 </body>
 </html>
