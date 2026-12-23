@@ -17,6 +17,9 @@ button,input,select{font:inherit;font-size:16px;color:inherit}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
 </head>
 <body>
 <style>
@@ -177,12 +180,80 @@ window.fetch=(input,init)=>{
 };
 const localUrl=f=>{const u=URL.createObjectURL(f);blobs.push(u);localFiles.set(u,f);return u};
 
-function load(src,label,iosSrc){
-  mv.src=src;state='loading';$('remove').disabled=false;stage.classList.remove('empty');
+// ===== 頂點色轉成材質顏色 =====
+// iPhone / iPad 的 AR（Quick Look）不支援「頂點色」，只用頂點色上色的模型在 AR 裡會變成白色。
+// 在 iOS 上載入前先把頂點色轉成一般材質顏色，網頁預覽和 AR 就會一致。
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+function hasVertexColors(buf){
+  try{
+    const u8=new Uint8Array(buf);let json;
+    if(u8[0]===0x67&&u8[1]===0x6c&&u8[2]===0x54&&u8[3]===0x46)json=new TextDecoder().decode(u8.subarray(20,20+new DataView(buf).getUint32(12,true)));
+    else json=new TextDecoder().decode(u8.subarray(0,Math.min(u8.length,8e6)));
+    return json.includes('"COLOR_0"');
+  }catch{return false}
+}
+async function bakeVertexColors(buf){
+  const [THREE,{GLTFLoader},{GLTFExporter}]=await Promise.all([import('three'),import('three/addons/loaders/GLTFLoader.js'),import('three/addons/exporters/GLTFExporter.js')]);
+  const gltf=await new GLTFLoader().parseAsync(buf,'');
+  const meshes=[];
+  gltf.scene.traverse(o=>{if(o.isMesh&&o.geometry.attributes.color&&!Object.keys(o.geometry.morphAttributes).length)meshes.push(o)});
+  const GET=['getX','getY','getZ','getW'],SET=['setX','setY','setZ','setW'];
+  let changed=0;
+  for(const o of meshes){
+    const g=o.geometry.index?o.geometry.toNonIndexed():o.geometry;
+    const col=g.attributes.color,tris=g.attributes.position.count/3;
+    const mats=Array.isArray(o.material)?o.material:[o.material];
+    const matOf=new Int32Array(tris);
+    if(Array.isArray(o.material))for(const gr of g.groups)for(let t=gr.start/3;t<(gr.start+gr.count)/3&&t<tris;t++)matOf[t]=gr.materialIndex;
+    // 依「原材質＋三角形顏色」把三角形分組，每組用一個純色材質
+    const groups=new Map();
+    for(let t=0;t<tris;t++){
+      const c=[0,1,2].map(k=>(col[GET[k]](t*3)+col[GET[k]](t*3+1)+col[GET[k]](t*3+2))/3);
+      const key=matOf[t]+':'+c.map(v=>Math.round(v*31)).join(',');
+      let gr=groups.get(key);if(!gr)groups.set(key,gr={m:matOf[t],sum:[0,0,0],tris:[]});
+      gr.sum[0]+=c[0];gr.sum[1]+=c[1];gr.sum[2]+=c[2];gr.tris.push(t);
+    }
+    if(groups.size>256)continue; // 漸層太多，保留原樣
+    const out=new THREE.BufferGeometry(),names=Object.keys(g.attributes).filter(n=>n!=='color'),newMats=[];
+    for(const n of names){const a=g.attributes[n],Arr=a.normalized?Float32Array:a.array.constructor;out.setAttribute(n,new THREE.BufferAttribute(new Arr(tris*3*a.itemSize),a.itemSize,false))}
+    let v=0;
+    for(const gr of groups.values()){
+      const start=v;
+      for(const t of gr.tris)for(let k=0;k<3;k++,v++)for(const n of names){const a=g.attributes[n],d=out.attributes[n];for(let i=0;i<a.itemSize;i++)d[SET[i]](v,a[GET[i]](t*3+k))}
+      out.addGroup(start,v-start,newMats.length);
+      const m=mats[gr.m].clone(),k=gr.tris.length;
+      m.vertexColors=false;m.color.multiply(new THREE.Color(gr.sum[0]/k,gr.sum[1]/k,gr.sum[2]/k));
+      newMats.push(m);
+    }
+    o.geometry=out;o.material=newMats;changed++;
+  }
+  if(!changed)return null;
+  return new GLTFExporter().parseAsync(gltf.scene,{binary:true,animations:gltf.animations});
+}
+// 需要時回傳轉換後的模型網址；不需要或失敗時回傳 null（照原檔載入）
+async function prepModel(src,file){
+  if(!isIOS)return null;
+  try{
+    const buf=file?await file.arrayBuffer():await (await realFetch(src)).arrayBuffer();
+    if(!hasVertexColors(buf))return null;
+    $('name').textContent='轉換模型顏色中…';
+    const out=await bakeVertexColors(buf);
+    return out?localUrl(new File([out],'converted.glb',{type:'model/gltf-binary'})):null;
+  }catch(e){console.warn('頂點色轉換失敗，改用原檔',e);return null}
+}
+
+let loadSeq=0;
+async function load(src,label,iosSrc,file){
+  const seq=++loadSeq;
+  state='loading';$('remove').disabled=false;stage.classList.remove('empty');
   if(iosSrc!==undefined){iosSrc?mv.setAttribute('ios-src',iosSrc):mv.removeAttribute('ios-src')}
   $('name').textContent=label;
   drop.style.display='none';
   if(/^https?:/.test(src)&&!recent.includes(src)){recent.unshift(src);recent.length=Math.min(recent.length,4);drawRecent()}
+  const conv=mv.hasAttribute('ios-src')?null:await prepModel(src,file);
+  if(seq!==loadSeq)return; // 期間又換了別的模型或被移除
+  mv.src=conv||src;
+  $('name').textContent=label;
 }
 function drawRecent(){
   $('recent').innerHTML='';
@@ -192,7 +263,7 @@ function fromFile(f){
   if(!f)return;
   if(/\.usdz$/i.test(f.name)){mv.setAttribute('ios-src',localUrl(f));$('name').textContent+=' ＋ USDZ';$('remove').disabled=false;return}
   if(!/\.(glb|gltf)$/i.test(f.name)){$('name').textContent='請使用 .glb 或 .gltf 檔（目前：'+f.name+'）';return}
-  load(localUrl(f),f.name);
+  load(localUrl(f),f.name,undefined,f);
 }
 
 $('glb').onchange=e=>fromFile(e.target.files[0]);
@@ -217,6 +288,7 @@ $('scale').addEventListener('change',e=>mv.arScale=e.target.value);
 
 // ===== 移除模型 =====
 function removeModel(){
+  loadSeq++;
   if(stream)stopCam();
   mv.src=EMPTY;mv.removeAttribute('ios-src');stage.classList.add('empty');
   blobs.forEach(u=>{URL.revokeObjectURL(u);localFiles.delete(u)});blobs=[];
