@@ -115,6 +115,10 @@ select{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0
 #pvview{position:absolute;inset:0;touch-action:none}
 #pvview canvas{display:block}
 .sbtn.pri{background:var(--acc);color:#fff}
+.seg{display:inline-flex;gap:3px;padding:3px;border-radius:999px;background:#fff3}
+.seg .sbtn{min-height:40px;background:transparent;color:#fff}
+.seg .sbtn.on{background:#fff;color:#1b1a17}
+#pvview{cursor:grab}#pvview:active{cursor:grabbing}
 .pvhint{position:absolute;top:calc(64px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:#000a;font-size:13px;padding:6px 12px;border-radius:999px;white-space:nowrap;z-index:5;pointer-events:none}
 </style>
 </head>
@@ -188,13 +192,18 @@ select{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0
 <div id="pv" role="dialog" aria-label="預覽">
   <div id="pvview"></div>
   <div class="sbar"><span class="pill ok" id="pvname"></span><button class="sbtn" type="button" id="pvclose">關閉</button></div>
-  <div class="pvhint">拖曳旋轉視角・雙指或滾輪縮放</div>
+  <div class="pvhint" id="pvhint"></div>
   <div class="adj" id="pvadj">
     <b id="pvtip">這就是掃描到圖片時看到的樣子</b>
+    <div class="seg" role="group" aria-label="拖曳時">
+      <button class="sbtn on" type="button" data-m="move" aria-pressed="true">移動</button>
+      <button class="sbtn" type="button" data-m="rotate" aria-pressed="false">旋轉</button>
+    </div>
     <button class="sbtn" type="button" data-a="smaller">縮小</button>
     <button class="sbtn" type="button" data-a="bigger">放大</button>
-    <button class="sbtn" type="button" data-a="rotate">旋轉 45°</button>
     <button class="sbtn" type="button" data-a="pose" id="pvpose">平放</button>
+    <button class="sbtn" type="button" data-a="center">置中</button>
+    <button class="sbtn" type="button" id="pvcam">視角：斜看</button>
     <button class="sbtn pri" type="button" id="pvok" hidden>確定組合</button>
   </div>
   <div class="loading on" id="pvloading"><div><div class="spin"></div><p id="pvmsg">載入預覽…</p><button class="btn" type="button" id="pvlclose" hidden>關閉</button></div></div>
@@ -220,7 +229,7 @@ const dbp=new Promise((ok,no)=>{
           const imageId=uid(),modelId=uid();
           I.put({id:imageId,name:t.name,img:t.img,mind:t.mind,w:t.w,h:t.h,created:t.created});
           M.put({id:modelId,name:t.modelName||'model.glb',model:t.model,created:t.created});
-          c.update({id:t.id,name:t.name,created:t.created,imageId,modelId,scale:t.scale??1,rot:t.rot??0,pose:t.pose||'stand'});
+          c.update({id:t.id,name:t.name,created:t.created,imageId,modelId,scale:t.scale??1,rot:t.rot??0,pose:t.pose||'stand',x:0,y:0});
         }
         c.continue();
       };
@@ -367,13 +376,13 @@ $('selimg').onchange=$('selmodel').onchange=()=>{syncCombine();flash($('cmsg'),'
 async function draftFromForm(){
   const img=await dbGet('images',$('selimg').value),mod=await dbGet('models',$('selmodel').value);
   if(!img||!mod)return null;
-  return joinFull({id:null,name:$('cname').value.trim()||img.name,imageId:img.id,modelId:mod.id,scale:1,rot:0,pose:'stand',created:Date.now()},img,mod);
+  return joinFull({id:null,name:$('cname').value.trim()||img.name,imageId:img.id,modelId:mod.id,scale:1,rot:0,pose:'stand',x:0,y:0,created:Date.now()},img,mod);
 }
 async function saveCombo(d){
   const ts=await dbAll('targets');
   if(ts.some(t=>t.imageId===d.imageId))throw new Error('這張圖片已經有組合了，請換一張圖片。');
   const id=uid();
-  await putTarget({id,name:d.name,created:Date.now(),imageId:d.imageId,modelId:d.modelId,scale:d.scale,rot:d.rot,pose:d.pose});
+  await putTarget({id,name:d.name,created:Date.now(),imageId:d.imageId,modelId:d.modelId,scale:d.scale,rot:d.rot,pose:d.pose,x:d.x||0,y:d.y||0});
   $('selimg').value='';$('cname').value='';flash($('cmsg'),'已組合：'+d.name);
   await render();
   return id;
@@ -438,10 +447,11 @@ async function render(){
       <label class="s">圖片<select data-s="imageId"></select></label>
       <label class="s">模型<select data-s="modelId"></select></label>
       <label class="f">大小<input type="range" min="0.2" max="3" step="0.1" data-k="scale"><output></output></label>
-      <label class="f">轉向<input type="range" min="0" max="345" step="15" data-k="rot"><output></output></label>
+      <label class="f">轉向<input type="range" min="0" max="359" step="1" data-k="rot"><output></output></label>
       <div class="row"><select data-k="pose" aria-label="擺放方式"><option value="stand">站在圖片上</option><option value="flat">平貼在圖片上</option></select></div>
       <div class="row">
         <button class="btn pri" type="button" data-r="pv">預覽</button>
+        <button class="btn" type="button" data-r="center">位置置中</button>
         <button class="btn danger" type="button" data-r="del">刪除組合</button>
       </div>`;
     const img=I.get(t.imageId),mod=M.get(t.modelId);
@@ -462,6 +472,8 @@ async function render(){
     });
     el.querySelector('[data-r=pv]').disabled=!(img&&mod);
     el.querySelector('[data-r=pv]').onclick=()=>openPreview(t.id);
+    const cb=el.querySelector('[data-r=center]');cb.disabled=!(t.x||t.y);
+    cb.onclick=async()=>{await save({x:0,y:0});cb.disabled=true};
     el.querySelector('[data-r=del]').onclick=async()=>{
       if(!confirm('刪除組合「'+t.name+'」？\n圖片和模型會留在圖片庫與模型庫。'))return;
       await dbDel('targets',t.id);render();
@@ -478,6 +490,7 @@ const loading=(t,canClose)=>{$('loading').classList.toggle('on',!!t);$('loadmsg'
 
 function applyPose(e){
   const {t,pose,spin,model,box,base}=e,stand=t.pose!=='flat';
+  pose.position.set(t.x||0,t.y||0,0); // 在圖片上的位置（圖片寬 = 1，中心為 0）
   pose.rotation.set(stand?Math.PI/2:0,0,0);
   spin.rotation.set(0,0,0);spin.rotation[stand?'y':'z']=t.rot*Math.PI/180;
   spin.scale.setScalar(base*t.scale);
@@ -502,7 +515,7 @@ function persist(t){
 }
 async function flush(){
   clearTimeout(saveTimer);const t=pending;pending=null;if(!t)return;
-  const cur=await getTarget(t.id);if(cur){cur.scale=t.scale;cur.rot=t.rot;cur.pose=t.pose;await putTarget(cur)}
+  const cur=await getTarget(t.id);if(cur){cur.scale=t.scale;cur.rot=t.rot;cur.pose=t.pose;cur.x=t.x||0;cur.y=t.y||0;await putTarget(cur)}
 }
 function adjust(e,a){
   const t=e.t;
@@ -510,6 +523,7 @@ function adjust(e,a){
   if(a==='bigger')t.scale=Math.min(10,+(t.scale*1.2).toFixed(2));
   if(a==='rotate')t.rot=(t.rot+45)%360;
   if(a==='pose')t.pose=t.pose==='flat'?'stand':'flat';
+  if(a==='center')t.x=t.y=0;
   applyPose(e);persist(t);
 }
 
@@ -590,6 +604,12 @@ function stopScan(){
 // ===== 預覽（不用相機，看模型放在圖片上的樣子）=====
 const pv=$('pv');let pvs=null;
 const pvLoading=(t,canClose)=>{$('pvloading').classList.toggle('on',!!t);$('pvmsg').textContent=t||'';$('pvlclose').hidden=!canClose;$('pvloading').querySelector('.spin').style.display=canClose?'none':''};
+let pvMode='move',pvCam='tilt';
+const pvHint=()=>$('pvhint').textContent=(pvMode==='move'?'拖曳移動模型':'左右拖曳旋轉模型')+'・雙指旋轉與縮放（圖片固定）';
+function setMode(m){pvMode=m;document.querySelectorAll('#pvadj [data-m]').forEach(b=>{const on=b.dataset.m===m;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)});pvHint()}
+document.querySelectorAll('#pvadj [data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
+$('pvcam').onclick=()=>{pvCam=pvCam==='tilt'?'top':'tilt';$('pvcam').textContent='視角：'+(pvCam==='tilt'?'斜看':'正上方');pvs&&pvs.fit&&pvs.fit()};
+pvHint();
 const pvPoseTxt=()=>{if(pvs&&pvs.entry)$('pvpose').textContent=pvs.entry.t.pose==='flat'?'站立':'平放'};
 async function openPreview(arg){
   closePreview(true);
@@ -600,8 +620,7 @@ async function openPreview(arg){
   $('pvok').hidden=!!t.id;
   $('pvtip').textContent=t.id?'這就是掃描到圖片時看到的樣子':'尚未儲存・滿意的話按「確定組合」';
   try{
-    const [THREE,{OrbitControls},{RoomEnvironment}]=await Promise.all([
-      import('three'),import('three/addons/controls/OrbitControls.js'),import('three/addons/environments/RoomEnvironment.js')]);
+    const [THREE,{RoomEnvironment}]=await Promise.all([import('three'),import('three/addons/environments/RoomEnvironment.js')]);
     const gltf=await parseModel(t.model.slice(0));
     const u=URL.createObjectURL(new Blob([t.img],{type:'image/jpeg'}));s.urls.push(u);
     const tex=await new THREE.TextureLoader().loadAsync(u);tex.colorSpace=THREE.SRGBColorSpace;
@@ -630,15 +649,56 @@ async function openPreview(arg){
     e.model.traverse(o=>{if(o.isMesh)o.castShadow=true});
     root.add(e.pose);pvPoseTxt();
 
+    // 鏡頭固定不動（圖片當背景），只有模型會被移動、旋轉、縮放
     const cam=new THREE.PerspectiveCamera(40,1,0.01,100);
-    const d=1.6*Math.max(1,ar,t.scale);cam.position.set(0,d*0.75,d);
-    const ctl=s.ctl=new OrbitControls(cam,renderer.domElement);
-    ctl.target.set(0,0.1,0);ctl.enableDamping=true;ctl.enablePan=false;
-    ctl.maxPolarAngle=Math.PI/2-0.03;ctl.minDistance=0.3;ctl.maxDistance=10;
-    const resize=()=>{const w=view.clientWidth,h=view.clientHeight;if(!w||!h)return;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()};
+    const fit=()=>{
+      const half=Math.max(ar/2,0.5/cam.aspect)*1.45,dist=half/Math.tan(cam.fov*Math.PI/360);
+      const k=half*0.12; // 畫面下方有按鈕列：把圖片往上挪一點
+      if(pvCam==='top'){cam.up.set(0,0,-1);cam.position.set(0,dist,k)}
+      else{const el=50*Math.PI/180;cam.up.set(0,1,0);cam.position.set(0,dist*Math.sin(el),dist*Math.cos(el)+k)}
+      cam.lookAt(0,0,k);
+    };
+    s.fit=fit;
+    const resize=()=>{const w=view.clientWidth,h=view.clientHeight;if(!w||!h)return;renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix();fit()};
     s.ro=new ResizeObserver(resize);s.ro.observe(view);resize();
+
+    // 手勢：單指拖曳＝移動（或旋轉模式時左右轉），雙指＝旋轉＋縮放＋移動，滾輪＝縮放
+    const ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),floor=new THREE.Plane(new THREE.Vector3(0,1,0),0),hit=new THREE.Vector3();
+    const onImage=(cx,cy)=>{
+      const r=view.getBoundingClientRect();ndc.set((cx-r.left)/r.width*2-1,-(cy-r.top)/r.height*2+1);
+      ray.setFromCamera(ndc,cam);if(!ray.ray.intersectPlane(floor,hit))return null;
+      const q=root.worldToLocal(hit.clone());return {x:q.x,y:q.y};
+    };
+    const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),norm=r=>((Math.round(r)%360)+360)%360;
+    const keepIn=()=>{t.x=clamp(t.x,-0.75,0.75);t.y=clamp(t.y,-ar/2-0.25,ar/2+0.25)};
+    const ptrs=new Map();let g=null;
+    const begin=()=>{
+      const ps=[...ptrs.values()];
+      if(ps.length===1)g={n:1,sx:ps[0].x,rot:t.rot,at:onImage(ps[0].x,ps[0].y),tx:t.x||0,ty:t.y||0};
+      else if(ps.length>=2){const [a,b]=ps;g={n:2,d:Math.hypot(b.x-a.x,b.y-a.y)||1,ang:Math.atan2(b.y-a.y,b.x-a.x),scale:t.scale,rot:t.rot,at:onImage((a.x+b.x)/2,(a.y+b.y)/2),tx:t.x||0,ty:t.y||0}}
+    };
+    view.onpointerdown=ev=>{view.setPointerCapture(ev.pointerId);ptrs.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});begin()};
+    view.onpointermove=ev=>{
+      if(!ptrs.has(ev.pointerId)||!g)return;
+      ptrs.set(ev.pointerId,{x:ev.clientX,y:ev.clientY});
+      const ps=[...ptrs.values()];
+      if(g.n===1){
+        const p=ps[0];
+        if(pvMode==='rotate')t.rot=norm(g.rot+(p.x-g.sx)*0.6);
+        else{const q=onImage(p.x,p.y);if(q&&g.at){t.x=g.tx+q.x-g.at.x;t.y=g.ty+q.y-g.at.y;keepIn()}}
+      }else if(ps.length>=2){
+        const [a,b]=ps;
+        t.scale=clamp(g.scale*Math.hypot(b.x-a.x,b.y-a.y)/g.d,0.1,10);
+        t.rot=norm(g.rot-(Math.atan2(b.y-a.y,b.x-a.x)-g.ang)*180/Math.PI);
+        const q=onImage((a.x+b.x)/2,(a.y+b.y)/2);if(q&&g.at){t.x=g.tx+q.x-g.at.x;t.y=g.ty+q.y-g.at.y;keepIn()}
+      }
+      applyPose(e);persist(t);
+    };
+    view.onpointerup=view.onpointercancel=ev=>{ptrs.delete(ev.pointerId);g=null;if(ptrs.size)begin()};
+    view.onwheel=ev=>{ev.preventDefault();t.scale=clamp(t.scale*Math.exp(-ev.deltaY*0.0015),0.1,10);applyPose(e);persist(t)};
+
     const clock=new THREE.Clock();
-    renderer.setAnimationLoop(()=>{const dt=clock.getDelta();e.mixer&&e.mixer.update(dt);ctl.update();renderer.render(scene,cam)});
+    renderer.setAnimationLoop(()=>{const dt=clock.getDelta();e.mixer&&e.mixer.update(dt);renderer.render(scene,cam)});
     pvLoading(null);
   }catch(err){
     console.error(err);
@@ -650,11 +710,11 @@ function closePreview(silent){
   if(s){
     s.stopped=true;
     try{s.renderer&&s.renderer.setAnimationLoop(null)}catch{}
-    try{s.ro&&s.ro.disconnect();s.ctl&&s.ctl.dispose()}catch{}
+    try{s.ro&&s.ro.disconnect()}catch{}
     try{if(s.renderer){s.renderer.dispose();s.renderer.domElement.remove()}}catch{}
     s.urls.forEach(u=>URL.revokeObjectURL(u));
   }
-  $('pvview').innerHTML='';
+  const v=$('pvview');v.innerHTML='';v.onpointerdown=v.onpointermove=v.onpointerup=v.onpointercancel=v.onwheel=null;
   if(silent)return;
   pv.classList.remove('on');document.body.style.overflow='';
   flush().then(render);
